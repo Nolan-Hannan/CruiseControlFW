@@ -163,6 +163,16 @@ int main(void) {
 	fill(&d, flat, 50.0f, 6U * PO_PERIOD_MS);
 	po_optimizer_update(&d, 6U * PO_PERIOD_MS);
 	assert(po_optimizer_speed(&v) && dac_volts > 0.0f);
+	/* SOC loss between optimizer runs withdraws the previous target immediately. */
+	po_optimizer_update(&d, 6U * PO_PERIOD_MS + VEHICLE_DATA_AGE_SOC_MS + 1U);
+	assert(!po_optimizer_speed(&v) && dac_volts == 0.0f);
+	fill(&d, flat, 10.0f, 7U * PO_PERIOD_MS);
+	assert(data_point_valid(&d.battery_soc, 7U * PO_PERIOD_MS));
+	po_optimizer_update(&d, 7U * PO_PERIOD_MS);
+	assert(!po_optimizer_speed(&v));
+	fill(&d, flat, 10.5f, 8U * PO_PERIOD_MS);
+	po_optimizer_update(&d, 8U * PO_PERIOD_MS);
+	assert(po_optimizer_speed(&v));
 
 	printf("po_optimizer: all checks passed\n");
 	return 0;

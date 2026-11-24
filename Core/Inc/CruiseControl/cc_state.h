@@ -29,7 +29,8 @@ cc_state_t cc_state_get(void);
 /** Drop to OFF without a button press (fault or failed engage). */
 void cc_state_force_off(void);
 
-void cc_state_update(uint8_t mode_pressed, uint8_t cruise_allowed);
+/* Loss of power_opt_allowed exits POWER_OPT and leaves MANUAL available. */
+void cc_state_update(uint8_t mode_pressed, uint8_t cruise_allowed, uint8_t power_opt_allowed);
 
 #ifdef __cplusplus
 }

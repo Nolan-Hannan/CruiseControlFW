@@ -27,6 +27,11 @@
 #include "sys_uart.h"
 #include "sys_can.h"
 #include "can_dispatch.h"
+#include "motor_can.h"
+#include "bms_can.h"
+#include "mppt_can.h"
+#include "piboard_can.h"
+#include "dcdc_can.h"
 #include "sys_flash.h"
 #include "sys_cc_dac.h"
 #include "sys_info_dac.h"
@@ -95,11 +100,49 @@ volatile initStage_t initStage = STAGE_PERIPHERALS;
 /* TRUE if the last reset was the watchdog. */
 volatile uint8_t resetByWatchdog = FALSE;
 
+/* Confirmed project bus: SYS_CAN_LV (CAN1).
+ * Confirmed datasheet default: 125 kbit/s. The firmware's CAN1 is 500 kbit/s.
+ * TODO: Verify the ordered MPPT bitrate and the vehicle LV bitrate before
+ * enabling routes. Both must match.
+ * TODO: Verify each unit's rotary position and actual base CAN ID. Use
+ * MPPT_CAN_DEFAULT_BASE(position) only if the default general ID is confirmed.
+ * TODO: Measure input, output and status broadcast periods on the installed units.
+ */
+#define MPPT_BASE_UNCONFIGURED 0x800U
+static const uint16_t mppt_base_ids[VEHICLE_DATA_MPPT_COUNT] = {
+    MPPT_BASE_UNCONFIGURED, /* MPPT 1 */
+    MPPT_BASE_UNCONFIGURED, /* MPPT 2 */
+    MPPT_BASE_UNCONFIGURED  /* MPPT 3 */
+};
+
+/* TODO: Verify that the installed motor controller supports the Kelly KLS
+ * Broadcast CAN 1.1 protocol. Measure the tire's rolling circumference and
+ * confirm the motor-to-wheel ratio (motor revolutions per wheel revolution).
+ * Zero leaves RPM telemetry usable and vehicle speed invalid.
+ */
+static const float motor_wheel_circumference_m = 0.0f;
+static const float motor_to_wheel_ratio = 0.0f;
+
 /* Written only from the main loop. */
 static vehicle_data_t vehicle_data;
 
 /* UTC clock, anchored by GPS time. Declared extern in sys_time.h. */
 wall_clock_t wall_clock;
+
+/* TODO: Fill in the PiBoard protocol settings from a verified capture or
+ * sender specification. Zeroed orders, sizes, timeouts and scaling are
+ * unconfigured. Keep each stream disabled until its settings are confirmed.
+ */
+static const piboard_can_config_t piboard_config = {
+    .gps = {.verified = FALSE, .valid_fix_code = -1},
+    .wind = {.verified = FALSE, .healthy_code = -1}
+};
+
+/* TODO: Verify the Frame 1 layout separately. Enable battery-side power
+ * only after confirming that BMS voltage and DCDC input current describe
+ * the converter's total input draw, and set the verified current sign.
+ */
+static const dcdc_can_config_t dcdc_config = {0};
 
 /* Active-high: BRAKE, FORWARD, REVERSE and MODE_SWITCH (HI = pressed). */
 static const cc_inputs_config_t cc_input_config = {
@@ -132,6 +175,51 @@ static void MX_IWDG_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+static uint8_t init_can_routes(void)
+{
+  static const uint8_t mppt_offsets[] = {MPPT_CAN_INPUT, MPPT_CAN_OUTPUT, MPPT_CAN_STATUS};
+  static canRoute_t routes[8U + VEHICLE_DATA_MPPT_COUNT * sizeof(mppt_offsets)] = {
+      {SYS_CAN_HV, MOTOR_CAN_MEASUREMENTS_ID, TRUE, motor_can_handle, 0U},
+      {SYS_CAN_HV, MOTOR_CAN_STATUS_ID, TRUE, motor_can_handle, 0U},
+      {SYS_CAN_LV, BMS_CAN_PACK_ID, FALSE, bms_can_handle, 0U},
+      {SYS_CAN_LV, BMS_CAN_CURRENT_ID, FALSE, bms_can_handle, 0U},
+      {SYS_CAN_LV, BMS_CAN_STATUS_ID, FALSE, bms_can_handle, 0U},
+      {PIBOARD_CAN_BUS, PIBOARD_CAN_GPS_ID, PIBOARD_CAN_EXT, piboard_can_handle_gps, 0U},
+      {PIBOARD_CAN_BUS, PIBOARD_CAN_WIND_ID, PIBOARD_CAN_EXT, piboard_can_handle_wind, 0U},
+      {DCDC_CAN_BUS, DCDC_CAN_ID, DCDC_CAN_EXT, dcdc_can_handle, 0U}
+  };
+  size_t count = 8U;
+
+  for (uint8_t i = 0U; i < VEHICLE_DATA_MPPT_COUNT; i++) {
+    const uint16_t base = mppt_base_ids[i];
+    if (base == MPPT_BASE_UNCONFIGURED) {
+      continue;
+    }
+    if (base > 0x7F0U || (base & 0xFU) != 0U) {
+      Error_Handler();
+    }
+    for (size_t j = 0U; j < sizeof(mppt_offsets) / sizeof(mppt_offsets[0]); j++) {
+      routes[count++] = (canRoute_t){SYS_CAN_LV, base + mppt_offsets[j],
+                                      MPPT_CAN_EXT, mppt_can_handle, i};
+    }
+  }
+  /* Filter by the same bus, ID and frame format that the dispatcher uses.
+   * Unconsumed traffic such as BMS cell broadcasts never enters the FIFO.
+   */
+  sys_canFilter_t filters[sizeof(routes) / sizeof(routes[0])];
+  for (size_t i = 0U; i < count; i++) {
+    for (size_t previous = 0U; previous < i; previous++) {
+      if (routes[i].bus == routes[previous].bus && routes[i].id == routes[previous].id &&
+          routes[i].ext == routes[previous].ext) {
+        return FALSE; /* A frame must map to exactly one device. */
+      }
+    }
+    filters[i] = (sys_canFilter_t){routes[i].bus, routes[i].id, routes[i].ext};
+  }
+  can_dispatch_init(routes, count);
+  return sys_canInit(filters, count);
+}
 
 /* USER CODE END 0 */
 
@@ -177,7 +265,7 @@ int main(void)
   MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
   INIT_STEP(STAGE_UART, sys_uartInit());
-  INIT_STEP(STAGE_CAN, sys_canInit());
+  INIT_STEP(STAGE_CAN, init_can_routes());
   INIT_STEP(STAGE_FLASH, sys_flashInit());
   INIT_STEP(STAGE_CC_DAC, sys_ccDacInit());
   INIT_STEP(STAGE_INFO_DAC, sys_infoDacInit());
@@ -187,9 +275,10 @@ int main(void)
   }
   INIT_STEP(STAGE_CLI, CLI_Init());
   vehicle_data_init(&vehicle_data);
-  /* TODO: Pass a static route table once device IDs and handlers are verified. */
-  can_dispatch_init(NULL, 0U);
+  motor_can_init(motor_wheel_circumference_m, motor_to_wheel_ratio);
   sys_wallClockInit(&wall_clock);
+  piboard_can_init(&piboard_config);
+  dcdc_can_init(&dcdc_config);
   cc_gradient_init();
   cc_state_init();            // Initialize cc state
   cc_control_init();
@@ -209,8 +298,11 @@ int main(void)
     cc_control_service();
 
     (void)can_dispatch_process(&vehicle_data);
+    motor_can_apply_speed_fault(&vehicle_data);
     cc_gradient_update(&vehicle_data);
     const uint32_t now_ms = sys_getTimeMs();
+    mppt_can_expire_status(&vehicle_data, now_ms);
+    dcdc_can_update_aux_power(&vehicle_data, now_ms);
     float measured_speed_mps = vehicle_data.current_speed.value;
     uint8_t speed_valid = validate_cc_data(&vehicle_data, now_ms);
     po_optimizer_update(&vehicle_data, now_ms);
@@ -223,8 +315,8 @@ int main(void)
     }
 
     cc_inputs_t inputs = cc_inputs_update();
-    cc_state_update(inputs.mode_pressed,
-                    inputs.cruise_allowed && speed_valid);
+    cc_state_update(inputs.mode_pressed, inputs.cruise_allowed && speed_valid,
+                    vehicle_data_soc_allows_power_opt(&vehicle_data, now_ms));
     cc_control_update(cc_state_get(), measured_speed_mps, speed_valid);
 
     CLI_Process();

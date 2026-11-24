@@ -1095,6 +1095,21 @@
           <name>$PROJ_DIR$/../Core/Src/can_dispatch.c</name>
         </file>
         <file>
+          <name>$PROJ_DIR$/../Core/Src/motor_can.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../Core/Src/bms_can.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../Core/Src/mppt_can.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../Core/Src/piboard_can.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../Core/Src/dcdc_can.c</name>
+        </file>
+        <file>
           <name>$PROJ_DIR$/../Core/Src/stm32f4xx_it.c</name>
         </file>
         <file>

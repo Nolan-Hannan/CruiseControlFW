@@ -132,6 +132,7 @@ void po_optimizer_init(void) {
 
 void po_optimizer_update(const vehicle_data_t *d, uint32_t now_ms) {
 	const uint32_t elapsed_ms = now_ms - last_run_ms;
+	const uint8_t soc_allowed = vehicle_data_soc_allows_power_opt(d, now_ms);
 	world_time_t now;
 	float planned_soc;
 	float error;
@@ -140,10 +141,14 @@ void po_optimizer_update(const vehicle_data_t *d, uint32_t now_ms) {
 	float v_now;
 
 	if (elapsed_ms < PO_PERIOD_MS) {
+		/* Withdraw a published target as soon as SOC eligibility is lost. */
+		if (!soc_allowed && target_valid) {
+			set_invalid();
+		}
 		return;
 	}
 	last_run_ms = now_ms;
-	if (!validate_po_data(d, now_ms) || !sys_wallClockGet(&wall_clock, now_ms, &now) ||
+	if (!soc_allowed || !validate_po_data(d, now_ms) || !sys_wallClockGet(&wall_clock, now_ms, &now) ||
 	    !sys_socPlanned(&now, &planned_soc)) {
 		set_invalid();
 		return;
