@@ -35,6 +35,9 @@ void po_optimizer_init(void);
  */
 void po_optimizer_update(const vehicle_data_t *d, uint32_t now_ms);
 
+/* Call every pass: drops a published target as soon as SOC no longer allows power optimization. */
+void po_optimizer_check_soc(const vehicle_data_t *d, uint32_t now_ms);
+
 /* Target speed for cruise control. Returns TRUE if the last update produced one. */
 uint8_t po_optimizer_speed(float *speed_mps);
 

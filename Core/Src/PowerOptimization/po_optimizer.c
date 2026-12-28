@@ -128,6 +128,12 @@ void po_optimizer_init(void) {
 	set_invalid();
 }
 
+void po_optimizer_check_soc(const vehicle_data_t *d, uint32_t now_ms) {
+	if (target_valid && !vehicle_data_soc_allows_power_opt(d, now_ms)) {
+		set_invalid();
+	}
+}
+
 void po_optimizer_update(const vehicle_data_t *d, uint32_t now_ms) {
 	world_time_t now;
 	float planned_soc;
@@ -137,7 +143,8 @@ void po_optimizer_update(const vehicle_data_t *d, uint32_t now_ms) {
 	float v_now;
 
 	/* main.c owns the 10 s timer; each call performs one calculation. */
-	if (!validate_po_data(d, now_ms) || !sys_wallClockGet(&wall_clock, now_ms, &now) ||
+	if (!vehicle_data_soc_allows_power_opt(d, now_ms) || !validate_po_data(d, now_ms) ||
+	    !sys_wallClockGet(&wall_clock, now_ms, &now) ||
 	    !sys_socPlanned(&now, &planned_soc)) {
 		set_invalid();
 		return;

@@ -19,9 +19,9 @@ void cc_state_force_off(void) {
 }
 
 // State update function
-void cc_state_update(uint8_t mode_pressed, uint8_t cruise_allowed) {
+void cc_state_update(uint8_t mode_pressed, uint8_t cruise_allowed, uint8_t power_opt_allowed) {
     /* Safety overrides a simultaneous mode press. */
-    if (!cruise_allowed) {
+    if (!cruise_allowed || (current_state == CC_STATE_POWER_OPT && !power_opt_allowed)) {
         current_state = CC_STATE_OFF;
         return;
     }
@@ -36,7 +36,7 @@ void cc_state_update(uint8_t mode_pressed, uint8_t cruise_allowed) {
             break;
 
         case CC_STATE_MANUAL:
-            current_state = CC_STATE_POWER_OPT;
+            current_state = power_opt_allowed ? CC_STATE_POWER_OPT : CC_STATE_OFF;
             break;
 
         case CC_STATE_POWER_OPT:
