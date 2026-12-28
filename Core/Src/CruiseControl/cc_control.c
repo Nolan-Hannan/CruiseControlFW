@@ -78,6 +78,9 @@ static uint8_t safe_state(void) {
     (void)mux_set(LO);
     dac_zeroed = dac_set(0.0f);
     cc_state_force_off();
+    /* The next update may be a new engage before one has seen OFF. */
+    previous_state = CC_STATE_OFF;
+    integral = 0.0f;
     led_forced = FALSE;
     return dac_zeroed;
 }
