@@ -78,6 +78,9 @@ static uint8_t safe_state(void) {
     (void)mux_set(LO);
     dac_zeroed = dac_set(0.0f);
     cc_state_force_off();
+    /* The next update may be a new engage before one has seen OFF. */
+    previous_state = CC_STATE_OFF;
+    integral = 0.0f;
     led_forced = FALSE;
     return dac_zeroed;
 }
@@ -182,7 +185,7 @@ void cc_control_update(cc_state_t state, float measured_speed_mps,
             past_speed_mps = current_speed_mps;
             current_speed_mps = measured_speed_mps;
             uint32_t cur_time = sys_getTimeMs();
-            float delta_t = (cur_time - prev_time)/1000;
+            float delta_t = (float)(cur_time - prev_time) / 1000.0f; /* Float division: 50 ms becomes 0.05 s, not 0. */
             prev_time = cur_time;
 
             float error = target_speed_mps - current_speed_mps;

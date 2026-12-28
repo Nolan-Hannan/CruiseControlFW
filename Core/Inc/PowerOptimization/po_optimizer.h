@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-/* Recalculation interval, the 10 s starting point from issue #8. Must be a whole number of seconds. */
+/* Main-loop cadence and nominal calculation interval. Must be a whole number of seconds. */
 #define PO_PERIOD_MS 10000U
 
 /* Speed limits the optimizer may ask for, m/s. Placeholders until the team sets them. */
@@ -27,13 +27,16 @@ extern "C" {
 void po_optimizer_init(void);
 
 /*
- * Call once per main loop pass; it does its work once every PO_PERIOD_MS. Needs every power
- * optimizer input valid, a valid wall clock and a planned SOC for the current time. Otherwise
- * the target becomes invalid and the info DAC goes to 0 V.
+ * Call every PO_PERIOD_MS using the main-loop timer; each call computes one update.
+ * Needs every optimizer input valid, a valid wall clock and a planned SOC for the
+ * current time. Otherwise the target becomes invalid and the info DAC goes to 0 V.
  * The target is the solved speed held to within PO_MAX_DECEL_MPS2 / PO_MAX_ACCEL_MPS2 times the
  * interval of the current speed; the info DAC shows that final target.
  */
 void po_optimizer_update(const vehicle_data_t *d, uint32_t now_ms);
+
+/* Call every pass: drops a published target as soon as SOC no longer allows power optimization. */
+void po_optimizer_check_soc(const vehicle_data_t *d, uint32_t now_ms);
 
 /* Target speed for cruise control. Returns TRUE if the last update produced one. */
 uint8_t po_optimizer_speed(float *speed_mps);

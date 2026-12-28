@@ -126,6 +126,11 @@ static const float motor_to_wheel_ratio = 0.0f;
 /* Written only from the main loop. */
 static vehicle_data_t vehicle_data;
 
+/* Starting times for each task update, to be modified*/
+static sys_timer_t speedDataTimer = { .timerLengthMs = 20U };
+static sys_timer_t cruiseTimer = { .timerLengthMs = 50U };
+static sys_timer_t optimizerTimer = { .timerLengthMs = PO_PERIOD_MS };
+
 /* UTC clock, anchored by GPS time. Declared extern in sys_time.h. */
 wall_clock_t wall_clock;
 
@@ -284,6 +289,12 @@ int main(void)
   cc_control_init();
   po_optimizer_init();
   INIT_STEP(STAGE_CC_INPUTS, cc_inputs_init(&cc_input_config));
+
+  /* Initialize individual timers */
+  sys_timerInit(&speedDataTimer);
+  sys_timerInit(&cruiseTimer);
+  sys_timerInit(&optimizerTimer);
+
   initStage = STAGE_RUNNING;
 
   /* USER CODE END 2 */
@@ -295,17 +306,32 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+
+    /* Time triggered superloop*/
     cc_control_service();
 
     (void)can_dispatch_process(&vehicle_data);
     motor_can_apply_speed_fault(&vehicle_data);
-    cc_gradient_update(&vehicle_data);
+
+    /* Restart due timers to skip missed periods after a long loop pass. */
+    if (sys_checkOutTimerMs(&speedDataTimer)) {
+        sys_timerInit(&speedDataTimer);
+        cc_gradient_update(&vehicle_data);
+    }
+
+    /* Read after the CAN dispatch: a frame stamped later than now_ms reads as stale. */
     const uint32_t now_ms = sys_getTimeMs();
     mppt_can_expire_status(&vehicle_data, now_ms);
     dcdc_can_update_aux_power(&vehicle_data, now_ms);
+    po_optimizer_check_soc(&vehicle_data, now_ms);
+
+    if (sys_checkOutTimerMs(&optimizerTimer)) {
+        sys_timerInit(&optimizerTimer);
+        po_optimizer_update(&vehicle_data, now_ms);
+    }
+
     float measured_speed_mps = vehicle_data.current_speed.value;
     uint8_t speed_valid = validate_cc_data(&vehicle_data, now_ms);
-    po_optimizer_update(&vehicle_data, now_ms);
 
     /* The CLI test stub, when on, replaces the real speed (dry run). */
     float test_speed_mps;
@@ -314,10 +340,18 @@ int main(void)
         speed_valid = TRUE;
     }
 
+    /* Consume button events and check permission every pass. Mode changes and
+     * loss of valid feedback must not wait for the normal 50 ms control period. */
     cc_inputs_t inputs = cc_inputs_update();
+    const cc_state_t previous_state = cc_state_get();
     cc_state_update(inputs.mode_pressed, inputs.cruise_allowed && speed_valid,
                     vehicle_data_soc_allows_power_opt(&vehicle_data, now_ms));
-    cc_control_update(cc_state_get(), measured_speed_mps, speed_valid);
+    const cc_state_t state = cc_state_get();
+    const uint8_t cruise_due = sys_checkOutTimerMs(&cruiseTimer);
+    if (cruise_due || state != previous_state) {
+        sys_timerInit(&cruiseTimer);
+        cc_control_update(state, measured_speed_mps, speed_valid);
+    }
 
     CLI_Process();
 

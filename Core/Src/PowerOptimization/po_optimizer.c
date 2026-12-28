@@ -29,7 +29,6 @@
 #define PO_SOLVE_ITERATIONS 30U
 #define PO_SOLVE_TOL_MPS    0.001f
 
-static uint32_t last_run_ms;
 static float integral_w;
 static float target_speed_mps;
 static uint8_t target_valid;
@@ -124,15 +123,18 @@ static void set_invalid(void) {
 }
 
 void po_optimizer_init(void) {
-	last_run_ms = 0U;
 	integral_w = 0.0f;
 	target_speed_mps = 0.0f;
 	set_invalid();
 }
 
+void po_optimizer_check_soc(const vehicle_data_t *d, uint32_t now_ms) {
+	if (target_valid && !vehicle_data_soc_allows_power_opt(d, now_ms)) {
+		set_invalid();
+	}
+}
+
 void po_optimizer_update(const vehicle_data_t *d, uint32_t now_ms) {
-	const uint32_t elapsed_ms = now_ms - last_run_ms;
-	const uint8_t soc_allowed = vehicle_data_soc_allows_power_opt(d, now_ms);
 	world_time_t now;
 	float planned_soc;
 	float error;
@@ -140,15 +142,9 @@ void po_optimizer_update(const vehicle_data_t *d, uint32_t now_ms) {
 	float speed;
 	float v_now;
 
-	if (elapsed_ms < PO_PERIOD_MS) {
-		/* Withdraw a published target as soon as SOC eligibility is lost. */
-		if (!soc_allowed && target_valid) {
-			set_invalid();
-		}
-		return;
-	}
-	last_run_ms = now_ms;
-	if (!soc_allowed || !validate_po_data(d, now_ms) || !sys_wallClockGet(&wall_clock, now_ms, &now) ||
+	/* main.c owns the 10 s timer; each call performs one calculation. */
+	if (!vehicle_data_soc_allows_power_opt(d, now_ms) || !validate_po_data(d, now_ms) ||
+	    !sys_wallClockGet(&wall_clock, now_ms, &now) ||
 	    !sys_socPlanned(&now, &planned_soc)) {
 		set_invalid();
 		return;
